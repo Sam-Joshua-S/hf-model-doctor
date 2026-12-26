@@ -1,0 +1,90 @@
+name: "hf-model-doctor"
+description: "Pre-release linter and compatibility checker for Hugging Face model repositories"
+author: "Sam Joshua S"
+
+branding:
+  icon: "activity"
+  color: "yellow"
+
+inputs:
+  target:
+    description: "Local model directory or Hugging Face repo ID"
+    required: false
+    default: "."
+  checks:
+    description: "Comma-separated check suites or 'all'"
+    required: false
+    default: "all"
+  fail-on:
+    description: "Fail condition: error, warning, or none"
+    required: false
+    default: "error"
+  trust-remote-code:
+    description: "Allow executing custom Python modules declared in auto_map (true/false)"
+    required: false
+    default: "false"
+  revision:
+    description: "Optional Hugging Face branch, tag, or commit SHA"
+    required: false
+    default: ""
+  hf-token:
+    description: "Optional Hugging Face token for private/gated repos"
+    required: false
+    default: ""
+  sarif-file:
+    description: "Optional file path to also write SARIF 2.1.0 output"
+    required: false
+    default: ""
+  python-version:
+    description: "Python version to use"
+    required: false
+    default: "3.11"
+  install-torch:
+    description: "Install CPU torch, numpy, and pillow for tensor/meta-device/processor checks (true/false)"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install hf-model-doctor
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        if [ "${{ inputs.install-torch }}" = "true" ]; then
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu "${{ github.action_path }}[full]"
+        else
+          python -m pip install "${{ github.action_path }}"
+        fi
+
+    - name: Run hf-model-doctor
+      shell: bash
+      env:
+        HF_TOKEN: ${{ inputs.hf-token }}
+      run: |
+        ARGS=(check "${{ inputs.target }}" --checks "${{ inputs.checks }}" --fail-on "${{ inputs.fail-on }}")
+        if [ "${{ inputs.trust-remote-code }}" = "true" ]; then
+          ARGS+=(--trust-remote-code)
+        fi
+        if [ -n "${{ inputs.revision }}" ]; then
+          ARGS+=(--revision "${{ inputs.revision }}")
+        fi
+
+        set +e
+        hf-model-doctor "${ARGS[@]}" --format markdown > /tmp/hf-model-doctor-summary.md
+        EXIT_CODE=$?
+        set -e
+
+        cat /tmp/hf-model-doctor-summary.md >> "$GITHUB_STEP_SUMMARY"
+        cat /tmp/hf-model-doctor-summary.md
+
+        if [ -n "${{ inputs.sarif-file }}" ]; then
+          hf-model-doctor "${ARGS[@]}" --fail-on none --format sarif -o "${{ inputs.sarif-file }}"
+        fi
+
+        exit $EXIT_CODE
